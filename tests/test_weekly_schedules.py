@@ -105,8 +105,12 @@ class WeeklyScheduleTest(unittest.TestCase):
                                  ["0 10 * * 5"])
                 # The roster sync also runs daily so the IR-occupant alert sees status changes between Tuesdays.
                 self.assertEqual([s["cron"] for s in jobs["sync-league"]["schedules"]], ["30 7 * * *"])
-                for name in ("metrics-extractor", "lineup-optimizer", "waiver-trigger"):
+                for name in ("metrics-extractor", "waiver-trigger"):
                     self.assertNotIn("schedules", jobs[name], name)
+                # Lineup also re-checks before each game window (Tuesday is only the chain step).
+                self.assertEqual([s["cron"] for s in jobs["lineup-optimizer"]["schedules"]],
+                                 ["30 10,18 * * 4", "45 10 * * 6", "0 7 * * 0", "45 10 * * 0",
+                                  "15 14 * * 0", "30 18 * * 0", "30 18 * * 1"])
                 # The roster sync is the chain's first step, so metrics and decisions follow it.
                 (first,) = [name for name, step in catalog["chains"]["tuesday-weekly"]["steps"].items()
                             if not step]
@@ -149,6 +153,30 @@ class WeeklyScheduleTest(unittest.TestCase):
                     self.assertGreater(daily, slots["projections-refresh"].latest_finish(refresh))
                     self.assertLess(slots["trade-candidates-prescan"].latest_finish(prescan),
                                     self.scheduled_time(slots["trade-scan"], day, "3,5"))
+
+    def test_lineup_slots_never_overlap_and_skip_tuesday(self):
+        """overlap: forbid skips a slot that finds the previous run going, so each slot's worst-case
+        finish (late start plus every attempt) must precede the next slot's start."""
+        for environment, catalog in self.catalogs.items():
+            job = catalog["jobs"]["lineup-optimizer"]
+            week = datetime(2026, 11, 29, tzinfo=CENTRAL)  # a Sunday
+            starts = []
+            for schedule in job["schedules"]:
+                slot = Slot(schedule, job.get("deadline") or catalog["defaults"]["deadline"],
+                            int(job["max_attempts"]))
+                self.assertEqual(slot.tz, "America/Chicago")
+                minutes, hours, _, _, weekdays = slot.cron.split()
+                self.assertNotIn("2", weekdays.split(","), "Tuesday's run is the chain step")
+                for weekday in weekdays.split(","):
+                    for hour in hours.split(","):
+                        # cron weekday 0 is Sunday; offset the Sunday base to that weekday.
+                        day = week + timedelta(days=(int(weekday) % 7))
+                        start = day.replace(hour=int(hour), minute=int(minutes))
+                        starts.append((start, slot))
+            starts.sort(key=lambda item: item[0])
+            for (start, slot), (following, _) in zip(starts, starts[1:]):
+                with self.subTest(environment=environment, start=start):
+                    self.assertLess(slot.latest_finish(start), following)
 
     def test_ros_refresh_follows_the_evening_refresh_and_precedes_trade_candidates(self):
         for environment, slots in self.environments.items():
