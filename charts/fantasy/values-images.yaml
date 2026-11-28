@@ -10,4 +10,4 @@ images:
     tag: latest@sha256:3e08458e2c3b89d75ad36dd8b624f9fd6961bc427974bb5dda5eee2b694e7f58
   webUi:
     repository: ghcr.io/cvillarr23/fantasy-web-ui
-    tag: latest@sha256:b37845313bf725f1c37971c5ac47af918eaa653385bbc2b4a3a6d365d1af3d74
+    tag: latest@sha256:f8ab32bdeab9ed6ce104daa1628d2597963bb1513a58de90ed873e07f915c284
