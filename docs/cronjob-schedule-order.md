@@ -39,6 +39,7 @@ Each step keeps its old CronJob's deadline and retries, except `rumor-action-tri
 | Daily 07:00 trade candidates | Follows the previous evening's 18:00 projection/VORP rebuild and the most recent weekly metrics ingestion. |
 | Wednesday/Friday 12:30 trade candidates | Refreshes stored candidates after Friday's 10:00 score reconciliation and before the 13:00 scan. |
 | Wednesday/Friday 13:00 trade scan | Follows the previous evening's projection/VORP rebuild and the 12:30 candidate run. |
+| Game-window lineup runs | `lineup-optimizer` also has its own slots before each game window (Thursday 10:30 and 17:30, Saturday 10:00, Sunday 07:00, 10:45 and 14:15, Monday 17:30), none on Tuesday, where the chain step runs it. See the [weekly order](schedules.md#read-the-weekly-order). |
 | Daily refresher and rumor actions | Also run at 18:00 and 21:45 on other days. Rumor actions also run after each digest, on `rumor.signal_created`, and the chain step waits for such a run still in flight. |
 
 ### Trade-candidate rollout and verification

@@ -184,6 +184,10 @@ jobs:
   # Retrying lineup, waivers and rumor actions is safe: each publish dedupes on an idempotency
   # key scoped to JOB_NAME (lineup, rumor) or the week (waivers), and JOB_NAME stays the same
   # across a run's attempts.
+  # Tuesday's run is a chain step. The other slots re-check the lineup before each game window,
+  # after inactives; the solver refreshes the roster and holds players whose game started (core
+  # #442), and a run with nothing to change publishes nothing. Slots on one day are over 3h apart,
+  # past the longest run (three 1h attempts), so overlap never skips one.
   lineup-optimizer:
     profile: core
     command: [python, -m, src.optimization.lineup_solver]
@@ -191,6 +195,13 @@ jobs:
     max_attempts: 3
     alert: critical
     acts: true
+    schedules:
+      - {cron: '30 10,17 * * 4', tz: America/Chicago, catch_up: 20m, seasons: [regular]}
+      - {cron: '0 10 * * 6',     tz: America/Chicago, catch_up: 20m, seasons: [regular]}
+      - {cron: '0 7 * * 0',      tz: America/Chicago, catch_up: 20m, seasons: [regular]}
+      - {cron: '45 10 * * 0',    tz: America/Chicago, catch_up: 20m, seasons: [regular]}
+      - {cron: '15 14 * * 0',    tz: America/Chicago, catch_up: 20m, seasons: [regular]}
+      - {cron: '30 17 * * 1',    tz: America/Chicago, catch_up: 20m, seasons: [regular]}
   waiver-trigger:
     profile: core
     command: [python, -m, src.optimization.waiver_evaluator]
