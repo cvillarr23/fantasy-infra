@@ -109,8 +109,8 @@ class WeeklyScheduleTest(unittest.TestCase):
                     self.assertNotIn("schedules", jobs[name], name)
                 # Lineup also re-checks before each game window (Tuesday is only the chain step).
                 self.assertEqual([s["cron"] for s in jobs["lineup-optimizer"]["schedules"]],
-                                 ["30 10,17 * * 4", "0 10 * * 6", "0 7 * * 0", "45 10 * * 0",
-                                  "15 14 * * 0", "30 17 * * 1"])
+                                 ["30 10,18 * * 4", "45 10 * * 6", "0 7 * * 0", "45 10 * * 0",
+                                  "15 14 * * 0", "30 18 * * 0", "30 18 * * 1"])
                 # The roster sync is the chain's first step, so metrics and decisions follow it.
                 (first,) = [name for name, step in catalog["chains"]["tuesday-weekly"]["steps"].items()
                             if not step]
