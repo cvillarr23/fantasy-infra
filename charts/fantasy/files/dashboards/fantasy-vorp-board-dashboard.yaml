@@ -1,0 +1,128 @@
+# Self-registers the VORP board via homelab-deployment's dashboard-sidecar
+# discovery mechanism (grafana_dashboard: "1" label, default namespace) -- no
+# PR to homelab-deployment needed. See "Registering a Grafana dashboard from
+# another repo" in homelab-deployment/README.md. Moved from homelab-deployment's
+# apps/telemetry/configs/dashboards/fantasy-vorp-board.json (fantasy-infra#24).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: fantasy-vorp-board-grafana-dashboard
+  namespace: default
+  labels:
+    grafana_dashboard: "1"
+  annotations:
+    grafana_folder: Fantasy
+data:
+  fantasy-vorp-board.json: |
+    {
+      "annotations": { "list": [] },
+      "editable": true,
+      "fiscalYearStartMonth": 0,
+      "graphTooltip": 0,
+      "id": null,
+      "links": [],
+      "liveNow": false,
+      "panels": [
+        {
+          "type": "table",
+          "title": "Dynamic VORP Leaderboard (Free Agents)",
+          "datasource": { "type": "postgres", "uid": "FantasyFootballDB" },
+          "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+          "id": 1,
+          "targets": [
+            {
+              "datasource": { "type": "postgres", "uid": "FantasyFootballDB" },
+              "rawSql": "SELECT name, position, team, injury_status, updated_at FROM players WHERE status = 'Free Agent' ORDER BY updated_at DESC LIMIT 10;",
+              "format": "table"
+            }
+          ]
+        },
+        {
+          "type": "table",
+          "title": "League-Wide Roster Deficit (Required - Filled Starters)",
+          "datasource": { "type": "postgres", "uid": "FantasyFootballDB" },
+          "description": "Positions where a team is running below its league-required starter count. Positive = deficit, zero/negative = filled or overfull.",
+          "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+          "id": 2,
+          "fieldConfig": {
+            "defaults": {
+              "custom": { "cellOptions": { "type": "color-background" } },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  { "color": "green", "value": null },
+                  { "color": "yellow", "value": 1 },
+                  { "color": "red", "value": 2 }
+                ]
+              }
+            },
+            "overrides": [
+              {
+                "matcher": { "id": "byName", "options": "Deficit" },
+                "properties": [{ "id": "custom.cellOptions", "value": { "type": "color-background" } }]
+              }
+            ]
+          },
+          "targets": [
+            {
+              "datasource": { "type": "postgres", "uid": "FantasyFootballDB" },
+              "rawSql": "WITH required AS (\n  SELECT req.key AS position, req.value::int AS required_starters\n  FROM league_settings ls, jsonb_each_text(ls.lineup_slot_counts) AS req(key, value)\n),\nfilled AS (\n  SELECT lr.team_id, p.position, COUNT(*) AS starters\n  FROM league_rosters lr\n  JOIN players p ON p.player_id = lr.player_id\n  WHERE lr.is_starter = true\n  GROUP BY lr.team_id, p.position\n)\nSELECT f.team_id AS \"Team\", f.position AS \"Position\",\n       COALESCE(r.required_starters, 0) - f.starters AS \"Deficit\"\nFROM filled f\nLEFT JOIN required r ON r.position = f.position\nORDER BY f.team_id, f.position;",
+              "format": "table"
+            }
+          ]
+        },
+        {
+          "type": "stat",
+          "title": "Worker Execution Success Rate (24h)",
+          "datasource": { "type": "postgres", "uid": "FantasyFootballDB" },
+          "gridPos": { "h": 8, "w": 6, "x": 0, "y": 8 },
+          "id": 3,
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percent",
+              "min": 0,
+              "max": 100,
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  { "color": "red", "value": null },
+                  { "color": "yellow", "value": 80 },
+                  { "color": "green", "value": 95 }
+                ]
+              }
+            }
+          },
+          "targets": [
+            {
+              "datasource": { "type": "postgres", "uid": "FantasyFootballDB" },
+              "rawSql": "SELECT ROUND(100.0 * COUNT(*) FILTER (WHERE status = 'success') / NULLIF(COUNT(*), 0), 1) AS \"Success Rate\"\nFROM execution_log\nWHERE executed_at > NOW() - INTERVAL '24 hours';",
+              "format": "table"
+            }
+          ]
+        },
+        {
+          "type": "timeseries",
+          "title": "Worker Execution Latency (avg duration_ms)",
+          "datasource": { "type": "postgres", "uid": "FantasyFootballDB" },
+          "gridPos": { "h": 8, "w": 18, "x": 6, "y": 8 },
+          "id": 4,
+          "fieldConfig": {
+            "defaults": { "unit": "ms" }
+          },
+          "targets": [
+            {
+              "datasource": { "type": "postgres", "uid": "FantasyFootballDB" },
+              "rawSql": "SELECT date_trunc('hour', executed_at) AS \"time\", AVG(duration_ms) AS \"avg_duration_ms\"\nFROM execution_log\nWHERE $__timeFilter(executed_at)\nGROUP BY 1\nORDER BY 1;",
+              "format": "time_series"
+            }
+          ]
+        }
+      ],
+      "refresh": "10s",
+      "schemaVersion": 38,
+      "style": "dark",
+      "tags": ["fantasy-football", "automation"],
+      "title": "Fantasy Pipeline Strategy Center",
+      "uid": "fantasy-pipeline-01",
+      "version": 2
+    }
