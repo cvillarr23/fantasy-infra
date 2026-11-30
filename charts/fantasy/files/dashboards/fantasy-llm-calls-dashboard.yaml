@@ -1,0 +1,377 @@
+# LLM provider/model A/B performance dashboard (fantasy-core-pipeline#31). Reads
+# llm_call_metrics through the existing read-only FantasyFootballDB datasource.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: fantasy-llm-calls-grafana-dashboard
+  namespace: default
+  labels:
+    grafana_dashboard: "1"
+  annotations:
+    grafana_folder: Fantasy
+data:
+  fantasy-llm-calls.json: |
+    {
+      "annotations": {
+        "list": []
+      },
+      "editable": true,
+      "fiscalYearStartMonth": 0,
+      "graphTooltip": 0,
+      "id": null,
+      "links": [],
+      "panels": [
+        {
+          "type": "row",
+          "title": "LLM Provider/Model A/B Performance",
+          "id": 1,
+          "gridPos": {
+            "h": 1,
+            "w": 24,
+            "x": 0,
+            "y": 0
+          },
+          "collapsed": false,
+          "panels": []
+        },
+        {
+          "type": "stat",
+          "title": "Total Calls",
+          "description": "LLM call attempts in range (one row per attempt).",
+          "id": 2,
+          "gridPos": {
+            "h": 4,
+            "w": 6,
+            "x": 0,
+            "y": 1
+          },
+          "datasource": {
+            "type": "postgres",
+            "uid": "FantasyFootballDB"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "format": "table",
+              "rawSql": "SELECT count(*) AS calls FROM llm_call_metrics WHERE $__timeFilter(created_at);"
+            }
+          ],
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "none",
+            "graphMode": "none"
+          }
+        },
+        {
+          "type": "stat",
+          "title": "Success Rate",
+          "description": "Share of attempts that succeeded.",
+          "id": 3,
+          "gridPos": {
+            "h": 4,
+            "w": 6,
+            "x": 6,
+            "y": 1
+          },
+          "datasource": {
+            "type": "postgres",
+            "uid": "FantasyFootballDB"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "format": "table",
+              "rawSql": "SELECT round(COALESCE(100.0 * avg(success::int), 0)::numeric, 1) AS success_pct FROM llm_call_metrics WHERE $__timeFilter(created_at);"
+            }
+          ],
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "none",
+            "graphMode": "none"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percent"
+            },
+            "overrides": []
+          }
+        },
+        {
+          "type": "stat",
+          "title": "Fallbacks Triggered",
+          "description": "Attempts where fallback_triggered is true (primary skipped or failed).",
+          "id": 4,
+          "gridPos": {
+            "h": 4,
+            "w": 6,
+            "x": 12,
+            "y": 1
+          },
+          "datasource": {
+            "type": "postgres",
+            "uid": "FantasyFootballDB"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "format": "table",
+              "rawSql": "SELECT count(*) FILTER (WHERE fallback_triggered) AS fallbacks FROM llm_call_metrics WHERE $__timeFilter(created_at);"
+            }
+          ],
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "none",
+            "graphMode": "none"
+          }
+        },
+        {
+          "type": "stat",
+          "title": "Ollama Attempts",
+          "description": "Attempts served by the local Ollama last-resort tier.",
+          "id": 5,
+          "gridPos": {
+            "h": 4,
+            "w": 6,
+            "x": 18,
+            "y": 1
+          },
+          "datasource": {
+            "type": "postgres",
+            "uid": "FantasyFootballDB"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "format": "table",
+              "rawSql": "SELECT count(*) FILTER (WHERE provider = 'ollama') AS ollama_attempts FROM llm_call_metrics WHERE $__timeFilter(created_at);"
+            }
+          ],
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "none",
+            "graphMode": "none"
+          }
+        },
+        {
+          "type": "barchart",
+          "title": "Latency p50 / p95 by Provider/Model (ms)",
+          "description": "Successful and failed attempts alike. Few rows for non-groq models, so read alongside the attempts count in the table below.",
+          "id": 6,
+          "gridPos": {
+            "h": 9,
+            "w": 12,
+            "x": 0,
+            "y": 5
+          },
+          "datasource": {
+            "type": "postgres",
+            "uid": "FantasyFootballDB"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "format": "table",
+              "rawSql": "SELECT provider || '/' || model AS provider_model, round(percentile_cont(0.5) WITHIN GROUP (ORDER BY latency_ms)::numeric) AS p50_ms, round(percentile_cont(0.95) WITHIN GROUP (ORDER BY latency_ms)::numeric) AS p95_ms FROM llm_call_metrics WHERE $__timeFilter(created_at) GROUP BY 1 ORDER BY 1;"
+            }
+          ]
+        },
+        {
+          "type": "barchart",
+          "title": "Success Rate by Provider/Model (%)",
+          "description": "Percentage of attempts with success = true.",
+          "id": 7,
+          "gridPos": {
+            "h": 9,
+            "w": 12,
+            "x": 12,
+            "y": 5
+          },
+          "datasource": {
+            "type": "postgres",
+            "uid": "FantasyFootballDB"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "format": "table",
+              "rawSql": "SELECT provider || '/' || model AS provider_model, round((100.0 * avg(success::int))::numeric, 1) AS success_pct FROM llm_call_metrics WHERE $__timeFilter(created_at) GROUP BY 1 ORDER BY 1;"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percent",
+              "min": 0,
+              "max": 100
+            },
+            "overrides": []
+          }
+        },
+        {
+          "type": "table",
+          "title": "Provider/Model Summary",
+          "description": "Attempts, success, fallback and latency per provider/model, for context on sample sizes.",
+          "id": 8,
+          "gridPos": {
+            "h": 7,
+            "w": 24,
+            "x": 0,
+            "y": 14
+          },
+          "datasource": {
+            "type": "postgres",
+            "uid": "FantasyFootballDB"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "format": "table",
+              "rawSql": "SELECT provider, model, count(*) AS attempts, count(*) FILTER (WHERE success) AS ok, count(*) FILTER (WHERE NOT success) AS failed, count(*) FILTER (WHERE fallback_triggered) AS fallbacks, round(percentile_cont(0.5) WITHIN GROUP (ORDER BY latency_ms)::numeric) AS p50_ms, round(percentile_cont(0.95) WITHIN GROUP (ORDER BY latency_ms)::numeric) AS p95_ms FROM llm_call_metrics WHERE $__timeFilter(created_at) GROUP BY provider, model ORDER BY attempts DESC;"
+            }
+          ]
+        },
+        {
+          "type": "barchart",
+          "title": "Fallbacks by Error Type",
+          "description": "Fallback-triggering attempts by error_type: a proxy for free-tier quota/rate-limit pressure.",
+          "id": 9,
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 21
+          },
+          "datasource": {
+            "type": "postgres",
+            "uid": "FantasyFootballDB"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "format": "table",
+              "rawSql": "SELECT COALESCE(error_type, 'none') AS error_type, count(*) AS fallbacks FROM llm_call_metrics WHERE $__timeFilter(created_at) AND fallback_triggered GROUP BY 1 ORDER BY 2 DESC;"
+            }
+          ]
+        },
+        {
+          "type": "barchart",
+          "title": "Weekly Fallback Rate (%)",
+          "description": "Fallback-triggering attempts as a share of all attempts, bucketed by week (bars stay readable with sparse data).",
+          "id": 10,
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 21
+          },
+          "datasource": {
+            "type": "postgres",
+            "uid": "FantasyFootballDB"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "format": "table",
+              "rawSql": "SELECT to_char(date_trunc('week', created_at), 'YYYY-MM-DD') AS week, round((100.0 * count(*) FILTER (WHERE fallback_triggered) / count(*))::numeric, 1) AS fallback_pct FROM llm_call_metrics WHERE $__timeFilter(created_at) GROUP BY date_trunc('week', created_at) ORDER BY date_trunc('week', created_at);"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percent"
+            },
+            "overrides": []
+          }
+        },
+        {
+          "type": "barchart",
+          "title": "Weekly Call Volume by Call Site",
+          "description": "Attempts per week split by call_site (which bot originated the call). Stacked.",
+          "id": 11,
+          "gridPos": {
+            "h": 8,
+            "w": 24,
+            "x": 0,
+            "y": 29
+          },
+          "datasource": {
+            "type": "postgres",
+            "uid": "FantasyFootballDB"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "format": "table",
+              "rawSql": "SELECT to_char(date_trunc('week', created_at), 'YYYY-MM-DD') AS week, count(*) FILTER (WHERE call_site = 'rumor_digest') AS rumor_digest, count(*) FILTER (WHERE call_site = 'trade_proposal_pitch') AS trade_proposal_pitch, count(*) FILTER (WHERE call_site = 'trade_proposal_packages') AS trade_proposal_packages, count(*) FILTER (WHERE call_site = 'chat_query') AS chat_query, count(*) FILTER (WHERE call_site NOT IN ('rumor_digest', 'trade_proposal_pitch', 'trade_proposal_packages', 'chat_query')) AS other FROM llm_call_metrics WHERE $__timeFilter(created_at) GROUP BY date_trunc('week', created_at) ORDER BY date_trunc('week', created_at);"
+            }
+          ],
+          "options": {
+            "stacking": "normal"
+          }
+        },
+        {
+          "type": "table",
+          "title": "Recent Failures",
+          "description": "Most recent failed attempts in range.",
+          "id": 12,
+          "gridPos": {
+            "h": 9,
+            "w": 24,
+            "x": 0,
+            "y": 37
+          },
+          "datasource": {
+            "type": "postgres",
+            "uid": "FantasyFootballDB"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "format": "table",
+              "rawSql": "SELECT created_at, provider, model, call_site, attempt_number, error_type, fallback_triggered, latency_ms, trace_id FROM llm_call_metrics WHERE NOT success AND $__timeFilter(created_at) ORDER BY created_at DESC, id DESC LIMIT 50;"
+            }
+          ]
+        }
+      ],
+      "schemaVersion": 39,
+      "tags": [
+        "fantasy",
+        "llm"
+      ],
+      "templating": {
+        "list": []
+      },
+      "time": {
+        "from": "now-90d",
+        "to": "now"
+      },
+      "timepicker": {},
+      "timezone": "",
+      "title": "Fantasy LLM Calls",
+      "description": "Per-attempt LLM call metrics (llm_call_metrics): latency, success, fallbacks and call-site volume by provider/model. Data is sparse (~250 rows over two months), so panels are bar/stat/table over a 90d range.",
+      "uid": "fantasy-llm-calls",
+      "version": 1,
+      "weekStart": ""
+    }
