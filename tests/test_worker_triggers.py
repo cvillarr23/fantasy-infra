@@ -15,8 +15,10 @@ LAUNCHER = ('Deployment', 'fantasy-job-launcher')
 CATCH_UP = '30m'
 WORKER_RESOURCES = {'requests': {'cpu': '50m', 'memory': '256Mi'},
                     'limits': {'cpu': '1000m', 'memory': '1200Mi'}}
-SCAN_RESOURCES = {'requests': {'cpu': '50m', 'memory': '1Gi'},
-                  'limits': {'cpu': '1000m', 'memory': '1200Mi'}}
+SUBMIT_RESOURCES = {'requests': {'cpu': '50m', 'memory': '256Mi'},
+                    'limits': {'cpu': '2000m', 'memory': '1200Mi'}}
+SCAN_RESOURCES = {'requests': {'cpu': '500m', 'memory': '1Gi'},
+                  'limits': {'cpu': '2000m', 'memory': '1536Mi'}}
 # Bundles k8s.BUNDLES in core turns into env; none of them sets a trade arming variable.
 BROWSER_BUNDLES = {'db', 'espn', 'notify', 'league-config'}
 # The inbox publishes trade.offer_received; amqp sets only AMQP_URL.
@@ -112,7 +114,7 @@ class WorkerTriggerTest(unittest.TestCase):
                 self.assertEqual(submit['params'], {'offer_key': 'str'})
                 self.assertEqual((submit['group'], submit['overlap'], submit['deadline'], submit['acts']),
                                  ('espn-session', 'queue', '10m', 'true'))
-                self.assertEqual(submit['resources'], WORKER_RESOURCES)
+                self.assertEqual(submit['resources'], SUBMIT_RESOURCES)
                 # Core's approve route starts it; nothing else may send an offer.
                 self.assertNotIn('schedules', submit)
                 self.assertNotIn('on_event', submit)
