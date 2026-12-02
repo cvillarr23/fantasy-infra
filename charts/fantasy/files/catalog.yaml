@@ -124,7 +124,7 @@ jobs:
     profile: worker-session-check
     command: [node, src/bots/check_espn_session.js]
     max_attempts: 2
-    resources: {requests: {cpu: 100m, memory: 256Mi}, limits: {cpu: 1000m, memory: 1200Mi}}
+    resources: {requests: {cpu: 100m, memory: 256Mi}, limits: {cpu: 2000m, memory: 1200Mi}}
     schedules:
       # 06:00 UTC Monday; the former CronJob ran in the controller timezone.
       - {cron: '0 6 * * 1', tz: UTC, catch_up: 2h}
@@ -147,6 +147,8 @@ jobs:
     profile: core
     command: [python, -m, src.ingestion.metrics_extractor]
     max_attempts: 2
+    # Peaks at 498Mi against the 512Mi default limit; only the memory limit differs from defaults.
+    resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {cpu: 500m, memory: 768Mi}}
   # Tuesday's run is a chain step. Friday's reconcile picks up a week Tuesday couldn't store yet
   # (stats not official, a postponed game) plus ESPN stat corrections, before the trade jobs score
   # opponents: catch_up 1h ends both attempts by 12:00, ahead of the 12:30 candidates. A week ESPN
@@ -278,7 +280,9 @@ jobs:
     deadline: 16m
     acts: true
     # Chromium plus the LLM pitch peaks at 925-940Mi, so the request covers it for scheduling.
-    resources: {requests: {cpu: 50m, memory: 1Gi}, limits: {cpu: 1000m, memory: 1200Mi}}
+    # The 30-day max peak is 1114Mi and runs were CPU-throttled up to 70% of wall time, which
+    # starved the worker's wait for the builder rows, so the limits and CPU request are raised.
+    resources: {requests: {cpu: 500m, memory: 1Gi}, limits: {cpu: 2000m, memory: 1536Mi}}
     schedules:
       - {cron: '0 13 * * 3,5', tz: America/Chicago, catch_up: 30m}
   # Persists incoming offers for review and only reads ESPN. The deadline leaves startup headroom
@@ -305,7 +309,7 @@ jobs:
     deadline: 10m
     overlap: queue
     acts: true
-    resources: {requests: {cpu: 50m, memory: 256Mi}, limits: {cpu: 1000m, memory: 1200Mi}}
+    resources: {requests: {cpu: 50m, memory: 256Mi}, limits: {cpu: 2000m, memory: 1200Mi}}
 # Data steps need their parent's success. The refresh and the acting steps run once their parent
 # finishes, so a failed ingestion still refreshes projections and still sets the lineup. `latest`
 # keeps the old CronJob times as upper bounds. On Tuesday the standalone 18:00 and 21:45 slots
