@@ -7,7 +7,7 @@ images:
     tag: latest@sha256:7f9fec7f005bfc09598c078a85e1d4526d43242006a19d136c1e31e3afabfd65
   worker:
     repository: ghcr.io/cvillarr23/fantasy-browser-worker
-    tag: latest@sha256:e0f413ef5e6a3b60c8f78b5a2235e9d54c848209eccb5232edbc68c0fe1031db
+    tag: latest@sha256:b27e608c5b28f99cb6c660a1240d96ea0a573e68e521311681b90402810a3604
   webUi:
     repository: ghcr.io/cvillarr23/fantasy-web-ui
     tag: latest@sha256:2fa11e3ef0e63aabfc0582d6fcb1f0dbbcb2d0e04243e17210a066cf55436e9c
