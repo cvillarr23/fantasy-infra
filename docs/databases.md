@@ -1,10 +1,10 @@
 ---
 title: Databases
-description: PostgreSQL storage, credential handling, logical backups, restore and read-only access.
+description: PostgreSQL storage, logical backups, restore and the read-only reader role.
 sidebar_position: 4
 ---
 
-`fantasy-db` runs one PostgreSQL 15/TimescaleDB pod with persistent storage. This repository supplies no database backup CronJob or automated restore workflow; configure and test backups separately.
+`fantasy-db` runs one PostgreSQL 15/TimescaleDB pod with persistent storage. The chart provides no backup job or automated restore, so schedule and test backups yourself. Set `postgres.enabled: false` and `postgres.host` to use your own PostgreSQL with the TimescaleDB extension.
 
 ```mermaid
 flowchart LR
@@ -12,58 +12,58 @@ flowchart LR
     Grafana[Grafana] -->|grafana_reader SELECT| DB
     Secret[Kubernetes Secrets] -->|credentials| App
     Secret -->|initialization and role Job| DB
-    DB -->|PGDATA| PVC[10 Gi RWO PVC]
-    DB -->|pg_dump| Backup[Private off-cluster backup]
+    DB -->|PGDATA| PVC[RWO PVC]
+    DB -->|pg_dump| Backup[Off-cluster backup]
     Backup -->|pg_restore rehearsal| Test[Isolated compatible database]
 ```
 
-## Inspect storage and access
+## What does the chart deploy?
 
-| Setting | Manifest behavior |
+| Setting | Behavior |
 |---|---|
-| StatefulSet | `fantasy-db`, one replica; no HA/failover |
-| Image | `timescale/timescaledb:latest-pg15`; floating dependency tag, separate from application digest pins |
-| Database / writer | `fantasy_football` / `bot_admin` |
-| Storage | `db-storage` claim template, 10 Gi, ReadWriteOnce, default StorageClass |
-| Data directory | `pgdata` beneath the data mount to avoid initializing a nonempty volume root |
-| Production connections | `max_connections=20`; draft-day raises it to 50 |
-| Credentials | Secret references populated by External Secrets Operator; never store passwords in Git |
+| StatefulSet | `fantasy-db`, one replica, with no failover |
+| Image | `postgres.image`, `timescale/timescaledb:latest-pg15` by default. It's a floating tag, separate from the application digests. |
+| Database and writer | `fantasy_football` and `bot_admin` |
+| Storage | The `db-storage` claim template: `postgres.storage` (10Gi), ReadWriteOnce, `postgres.storageClassName` or the default class |
+| Data directory | `pgdata` beneath the data mount, so PostgreSQL doesn't initialize a non-empty volume root |
+| Connections | `max_connections=20`. `values-draft-day.yaml` raises it to 50. |
+| Credentials | The `database-credentials` Secret. Never store passwords in Git. |
 
 ```bash
-kubectl get statefulset fantasy-db -n default
-kubectl get pvc -n default
-kubectl describe pod fantasy-db-0 -n default
-kubectl logs fantasy-db-0 -n default -c postgres --tail=100
+kubectl get statefulset fantasy-db -n <namespace>
+kubectl get pvc -n <namespace>
+kubectl describe pod fantasy-db-0 -n <namespace>
+kubectl logs fantasy-db-0 -n <namespace> -c postgres --tail=100
 ```
 
-A PVC surviving a pod restart is persistence, not a backup. Record the storage provider's retention/reclaim policy and failure domain before maintenance.
+A PVC that survives a pod restart is persistence, not a backup. Record your storage provider's retention policy and failure domain before maintenance.
 
 ## Back up the database
 
 :::info[Prerequisites]
-Use a private workstation with `kubectl` access, enough disk space and an encrypted off-cluster destination. Dumps contain private league data. Select a compatible PostgreSQL/TimescaleDB restore environment and record the installed extension version.
+Use a private workstation with `kubectl` access, enough disk space and an encrypted off-cluster destination. Dumps contain private league data. Choose a compatible PostgreSQL/TimescaleDB environment for restores, and note the installed extension version.
 :::
 
 1. Create a custom-format logical dump without printing credentials:
 
    ```bash
    umask 077
-   kubectl exec -n default fantasy-db-0 -c postgres -- \
+   kubectl exec -n <namespace> fantasy-db-0 -c postgres -- \
      sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" pg_dump -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc --no-owner --no-acl' \
      > fantasy-db.dump
    ```
 
-2. Check the command's exit status and list the archive with a compatible local `pg_restore --list fantasy-db.dump`.
-3. Store the dump and checksum off-cluster, encrypted, with retention and restore-owner details. Record database/extension versions and source revision privately.
-4. Restore to an isolated database and check table counts, representative queries and TimescaleDB objects. Archive readability alone does not prove recoverability.
+2. Check the command's exit status, then list the archive with a compatible local `pg_restore --list fantasy-db.dump`.
+3. Store the dump and its checksum off-cluster and encrypted. Record the database and extension versions and the source revision.
+4. Restore it to an isolated database and check table counts, representative queries and TimescaleDB objects. A readable archive doesn't prove recoverability.
 
 ## Restore to an isolated target
 
-1. Provision an empty PostgreSQL target with the same compatible TimescaleDB extension version. Keep it disconnected from API, job launcher and queue consumers.
-2. Supply a restricted local libpq password file; use synthetic connection values in shared instructions:
+1. Provision an empty PostgreSQL target with the same TimescaleDB extension version. Keep it disconnected from the API, the job launcher and queue consumers.
+2. Supply a restricted libpq password file:
 
    ```bash
-   export PGHOST=restore-db.example.com PGPORT=5432
+   export PGHOST=<restore-host> PGPORT=5432
    export PGUSER=restore_admin PGDATABASE=fantasy_restore
    export PGPASSFILE=/private/location/restore.pgpass
    psql -v ON_ERROR_STOP=1 -c 'CREATE EXTENSION IF NOT EXISTS timescaledb;'
@@ -72,21 +72,24 @@ Use a private workstation with `kubectl` access, enough disk space and an encryp
    psql -v ON_ERROR_STOP=1 -c 'SELECT timescaledb_post_restore();'
    ```
 
-3. Verify schema, row counts, extension objects and application read queries. Recreate roles/grants separately: this dump intentionally excludes ownership and ACLs.
-4. For production recovery, schedule downtime, pause writers/consumers, take a final backup and agree on the cutover before changing storage or connection settings. Preserve the original PVC until validation completes.
+3. Verify the schema, row counts, extension objects and application read queries. Recreate roles and grants separately, because the dump excludes ownership and ACLs.
+4. For a production recovery, schedule downtime, pause writers and consumers, take a final backup and agree on the cutover before you change storage or connection settings. Keep the original PVC until validation completes.
 
-Follow the [TimescaleDB logical restore procedure](https://www.tigerdata.com/docs/deploy/self-hosted/backup-and-restore/logical-backup). Keep restore serial: parallel `pg_restore -j` does not correctly restore TimescaleDB catalogs. If restore fails, keep the target isolated and investigate before returning it to normal operation.
+Follow the [TimescaleDB logical restore procedure](https://www.tigerdata.com/docs/deploy/self-hosted/backup-and-restore/logical-backup). Restore serially: parallel `pg_restore -j` doesn't restore TimescaleDB catalogs correctly. If a restore fails, keep the target isolated and investigate before you use it.
 
-:::warning[Restore does not undo ESPN actions]
-Historical database state can disagree with queued work or completed external moves. Reconcile execution records and broker messages before resuming publishers. Never replay queues merely because a restore succeeded.
+:::warning[A restore doesn't undo ESPN actions]
+Restored state can disagree with queued work or moves already made on ESPN. Reconcile execution records and broker messages before you resume publishers, and never replay queues just because a restore succeeded.
 :::
 
-## Maintain the read-only role
+## How do I maintain the read-only role?
 
-`postgres-readonly-role-init` is an idempotent one-shot Job. It creates or rotates `grafana_reader`, grants database connect, public-schema usage and SELECT on existing tables, then sets default table SELECT privileges for objects created by the executing role.
+With `postgres.readonlyRole.enabled: true`, the one-shot Job `postgres-readonly-role-init` is idempotent. It creates or rotates the `grafana_reader` login, grants connect, `public` schema usage and SELECT on existing tables, and sets default SELECT privileges for tables the executing role creates later. It reads the password from the `readonly-database-credentials` Secret.
 
-Grafana's datasource lives in the cluster repository and uses this reader credential, not `bot_admin`. Tables created by another owner need that owner's default privileges configured separately.
+Your Grafana datasource should use this reader, never `bot_admin`. Tables created by another owner need that owner's default privileges set separately.
 
-Changing the reader Secret does not rerun a completed Job. Coordinate an explicit reprovisioning run and datasource refresh after rotation; verify a read query succeeds and write privileges remain absent.
+A completed Job doesn't rerun when the reader Secret changes. After a rotation, delete the Job so your next sync or `helm upgrade` recreates it, refresh the datasource, then check that a read query succeeds and writes are refused.
 
-Related: [Secrets](secrets.md), [Operations](operations.md).
+## Related
+
+- [Secrets](secrets.md)
+- [Operations](operations.md)
