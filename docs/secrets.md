@@ -1,58 +1,64 @@
 ---
 title: Secrets
-description: How OpenBao delivers Kubernetes credentials and how to verify rotation safely.
+description: How credentials reach the fantasy workloads, how to verify delivery and how to rotate them safely.
 sidebar_position: 7
 ---
 
-OpenBao holds credentials; External Secrets Operator materializes Kubernetes Secrets from ExternalSecret definitions. Workloads consume Secret references rather than committed values.
+The chart's workloads read credentials from Kubernetes Secrets. With `secrets.provider: existing` you create the Secrets yourself. With `secrets.provider: externalSecrets`, External Secrets Operator fills them from `<secret-store>`. The chart's [README](https://github.com/cvillarr23/fantasy-infra/blob/main/charts/fantasy/README.md#secrets) lists every Secret name, key and property.
 
 ```mermaid
 flowchart LR
-    Operator[Operator-managed credentials] -->|authenticated write| Bao[OpenBao]
-    Bao -->|shared ClusterSecretStore| ESO[External Secrets Operator]
+    Operator[You] -->|write credentials| Store[(<secret-store>)]
+    Store -->|ClusterSecretStore| ESO[External Secrets Operator]
     ESO -->|periodic reconciliation| KS[Kubernetes Secrets]
-    KS -->|env and mounted files| Workloads[API, Jobs and proxies]
-    KS -->|registry and Git authentication| Updater[Image Updater]
+    KS -->|env and mounted files| Workloads[API, Jobs and oauth2-proxy]
+    KS -->|git write-back credentials| Updater[Image Updater]
 ```
 
-## Know the credential groups
+## What credential groups exist?
 
 | Group | Consumers |
 |---|---|
-| Postgres writer and reader | API/Jobs; read-only role provisioning and Grafana |
+| Postgres writer and reader | API and Jobs; the read-only role Job and Grafana |
 | RabbitMQ | Producers, consumers, broker startup rendering and KEDA |
-| ESPN cookie pair and optional browser state | API ingestion, session healthcheck and browser workloads |
-| Trigger API key | UI's API proxy and scheduled action callers |
-| LLM provider credentials | Relevant digest and model consumers |
+| ESPN cookie pair, league and team IDs, optional browser state | API ingestion, the session healthcheck and browser workloads |
+| Trigger API key | The UI's API proxy and callers of `/v1/trigger/*` |
+| LLM provider keys (Groq, Gemini) | The API, and the digest and trade scan jobs |
 | OAuth client and cookie credentials | oauth2-proxy |
-| League/team identity and OAuth deployment configuration | API/Jobs and oauth2-proxy; see [private deployment values](deployment.md#supply-private-deployment-values) |
-| Registry pull and Git write-back credentials | Private image pulls and Image Updater |
+| Allow-list, redirect URL and cookie domain | oauth2-proxy. See [private deployment values](deployment.md#supply-private-deployment-values). |
+| Registry pull and git write-back credentials | Private image pulls and Image Updater |
 
-The chart's production values (`values-production.yaml`, `secrets.externalSecrets`) own the ExternalSecret definitions, including a separate updater resource in `argocd`. The shared store and operator authentication policy belong to the cluster repository. These docs omit private values and tokens; deployment configuration paths are documented for provisioning.
+With `externalSecrets`, set each store path under `secrets.externalSecrets.remoteKeys` and point `secrets.externalSecrets.storeRef` at your store. An empty path skips that ExternalSecret. The Image Updater's git credentials are an ExternalSecret in the `argocd` namespace.
 
-## Verify delivery
+## How do I verify delivery?
 
 ```bash
-kubectl get externalsecrets -n default
+kubectl get externalsecrets -n <namespace>
 kubectl get externalsecrets -n argocd
-kubectl get clustersecretstore openbao
-kubectl get events -n default --sort-by=.metadata.creationTimestamp
+kubectl get clustersecretstore <secret-store>
+kubectl get events -n <namespace> --sort-by=.metadata.creationTimestamp
 ```
 
-Inspect Ready/synchronization status and sanitized error reasons. Do not dump Secret YAML, decoded values, cookies, browser state or environment variables into tickets or public logs.
+Read the Ready status and the sanitized error reasons. Never paste Secret YAML, decoded values, cookies, browser state or environment variables into issues or logs.
 
 | Symptom | Check |
 |---|---|
-| ExternalSecret not Ready | Store readiness, operator authentication/permissions and expected source fields |
-| Pod cannot start | Required Secret exists in the pod's namespace and referenced key is present |
-| Credential changed but process uses old value | Pod creation time and delivery method; environment variables only refresh in new pods |
-| Broker rejects credentials | Startup renderer/probes and producer/consumer rollout order |
+| An ExternalSecret isn't Ready | Store readiness, the operator's authentication and permissions, and that each source property exists |
+| A pod can't start | The Secret exists in the pod's namespace and has the key the pod references |
+| A credential changed but the process uses the old value | The pod's creation time. Environment variables refresh only in new pods. |
+| The broker rejects credentials | The `render-definitions` init container and the readiness probes; see [RabbitMQ queues](rabbitmq-queue-rollout.md#how-does-the-broker-user-start) |
 
-## Rotate credentials
+## How do I rotate a credential?
 
-1. Replace the credential at its issuer and update OpenBao through the approved private operator workflow.
-2. Wait for ExternalSecret synchronization; verify status without printing the Secret.
-3. Coordinate consumer refresh. New job pods read new environment values; existing pods retain old ones. Mounted files depend on refresh behavior, and subPath mounts do not receive updates.
-4. Verify authentication using normal read-only traffic. Database initialization variables do not rotate an existing PostgreSQL role; coordinate database-role changes separately.
+1. Replace the credential at its issuer, then update `<secret-store>`.
+2. Wait for the ExternalSecret to synchronize. Check its status without printing the Secret.
+3. Refresh the consumers. New Job pods read new environment values, and running pods keep the old ones. Mounted files follow Kubernetes' refresh rules, and `subPath` mounts never update.
+4. Verify authentication with normal read-only traffic.
 
-Broker definitions load at startup, and the read-only database provisioning Job needs a new execution after a reader-password change. Plan these with [Operations](operations.md) and [Databases](databases.md) rather than assuming a Secret update restarts everything.
+Two credentials need an extra step. The broker loads its definitions at startup, so restart it after changing its user. The read-only database role Job doesn't rerun after a reader-password change, and the Postgres initialization variables don't rotate an existing role. See [RabbitMQ queues](rabbitmq-queue-rollout.md) and [Databases](databases.md#how-do-i-maintain-the-read-only-role).
+
+## Related
+
+- [Operations](operations.md)
+- [Databases](databases.md)
+- [Deployment](deployment.md)

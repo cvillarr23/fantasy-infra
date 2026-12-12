@@ -6,7 +6,7 @@ Installs the fantasy platform into one namespace:
 - the web UI behind oauth2-proxy;
 - the Postgres/TimescaleDB, Redis and RabbitMQ stores they share.
 
-The step-by-step guide is [Self-host on Kubernetes](https://fantasy-docs.roo-net.cc/installation/kubernetes). This page is the reference for the chart itself.
+The step-by-step guide is [Self-host on Kubernetes](https://github.com/cvillarr23/fantasy-project/blob/main/docs/installation/kubernetes.md). This page is the reference for the chart itself. For operating an install, see the [infrastructure docs](../../docs/index.md).
 
 ```bash
 helm install fantasy oci://ghcr.io/cvillarr23/charts/fantasy \
@@ -69,13 +69,14 @@ these exceptions:
 - The ESPN IDs come from the separate `deployment` path.
 - The trigger key's property is `trigger_api_key`.
 - The ntfy token's property is `token`.
+- The stored browser session's property is `state`.
 
-`values-production.yaml` is a complete example.
+`values-production.yaml` is a complete `externalSecrets` example.
 
 ## Values
 
 The defaults suit a first self-hosted install: every write to ESPN is off, the stores run
-in-cluster, and nothing from the original homelab is rendered. `values.yaml` documents every key.
+in-cluster, and the optional integrations are off. `values.yaml` documents every key.
 These are the ones you're most likely to set:
 
 | Key | Default | Purpose |
@@ -92,7 +93,7 @@ These are the ones you're most likely to set:
 | `otel.httpEndpoint`, `otel.grpcEndpoint` | off | OTLP trace export |
 | `notify.ntfyUrl`, `notify.webUiBaseUrl` | off | Phone pushes through ntfy |
 | `secrets.provider` | `existing` | `externalSecrets` to have ESO create the Secrets |
-| `tailscale.enabled`, `telemetry.*`, `imageUpdater.enabled`, `postgres.readonlyRole.enabled` | off | Homelab integrations: Tailscale ingresses, Grafana alerts and dashboards, Argo CD Image Updater, a Grafana read-only DB role |
+| `tailscale.enabled`, `telemetry.*`, `imageUpdater.enabled`, `postgres.readonlyRole.enabled` | off | Optional integrations: Tailscale ingresses, Grafana alerts and dashboards, Argo CD Image Updater, a Grafana read-only DB role |
 
 Resource names are fixed, such as `fantasy-db` and `fantasy-job-launcher`, so install one
 release per namespace.
@@ -109,23 +110,12 @@ because both read the catalog only at startup. `helm uninstall` keeps the Postgr
 comes from a StatefulSet volume claim template. It deletes the RabbitMQ volume and everything
 else.
 
-## The original homelab
+## Chart files
 
-Argo CD deploys the homelab from this chart with `values-production.yaml` and
-`values-images.yaml`. The draft-day window layers `values-draft-day.yaml` between them. Argo CD
-Image Updater writes the digest pins to `values-images.yaml`; don't edit that file by hand.
+Files under `files/` ship verbatim: the job catalog, Grafana alerts, dashboards and Image Updater manifests. Their bodies hold Grafana's own `{{ }}` templates or the updater's, so they can't be Helm templates. `values-images.yaml` holds the image digest pins that Argo CD Image Updater writes. Don't edit it by hand. `values-draft-day.yaml` adds draft-window resources and a warm worker.
 
-Files under `files/`, namely the catalog, Grafana alerts, dashboards and Image Updater manifests,
-ship verbatim: their bodies hold Grafana's own `{{ }}` templates or the updater's, so they can't
-be Helm templates themselves.
+## Limitations
 
-```bash
-helm template fantasy-infra charts/fantasy -n default \
-  -f charts/fantasy/values-production.yaml -f charts/fantasy/values-images.yaml
-python3 -m unittest discover tests
-```
-
-## Known limits
-
-- The RabbitMQ broker always runs in-cluster: it owns the queue topology that the KEDA triggers
-  and the launcher expect.
+- The RabbitMQ broker always runs in the cluster. It owns the queue topology that the KEDA triggers and the launcher expect, so an external broker isn't supported.
+- Resource names are fixed, so a namespace holds one release.
+- `helm uninstall` keeps the Postgres volume. Delete the `db-storage-fantasy-db-0` PersistentVolumeClaim yourself to discard the data.

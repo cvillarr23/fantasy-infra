@@ -1,133 +1,127 @@
 ---
 title: Deployment
-description: Trace GitOps releases and verify the images used by deployments and jobs.
+description: Install and update the fantasy chart, supply deployment-specific values, and verify the images your workloads run.
 sidebar_position: 2
 ---
 
-Argo CD renders `charts/fantasy` from the default branch with `values-production.yaml` and `values-images.yaml`. Application image releases reach production through digest updates committed by Argo CD Image Updater.
+Use this page to find what the chart ships, supply the values that identify your league and domain, and confirm that pods run the image digests you expect. For a first install, follow [Self-host on Kubernetes](/installation/kubernetes). The chart's keys and Secrets are in its [README](https://github.com/cvillarr23/fantasy-infra/blob/main/charts/fantasy/README.md).
 
 ```mermaid
 flowchart LR
-    Merge[Application merge] -->|application CI publishes latest| Registry[GHCR]
-    Registry -->|resolve digest of latest| Updater[Argo CD Image Updater]
-    Updater -->|Git write-back| Infra[values-images.yaml]
-    Config[Infra merge] -->|templates and values| Infra
-    Infra -->|automatic sync| Argo[Argo CD]
-    Argo -->|pod templates| Pods[Deployments and future Jobs]
+    CI[Service repo CI] -->|publishes latest| Registry[ghcr.io]
+    Registry -->|digest of latest| Updater[Argo CD Image Updater<br/>optional]
+    Updater -->|git write-back| Images[values-images.yaml]
+    Values[/Your values file/] --> Chart[fantasy chart]
+    Images --> Chart
+    Chart -->|helm install, or a GitOps sync| Pods[Deployments and launched Jobs]
 ```
 
-## Find the files
+## What does the repository ship?
 
 | Path | Purpose |
 |---|---|
-| `charts/fantasy/templates/` | Databases, API, UI, OAuth proxy, job launcher, worker scaler, telemetry and image updater resources |
+| `charts/fantasy/templates/` | The databases, API, UI, oauth2-proxy, job launcher, worker scaler, telemetry and Image Updater resources |
 | `charts/fantasy/files/` | Files the chart ships verbatim: the job catalog, Grafana alerts and dashboards, and the Image Updater manifests |
-| `charts/fantasy/values.yaml` | Self-host defaults (see the chart's [README](https://github.com/cvillarr23/fantasy-infra/blob/main/charts/fantasy/README.md)) |
-| `charts/fantasy/values-production.yaml` | The homelab install: configuration, ExternalSecrets, ingress and telemetry |
-| `charts/fantasy/values-draft-day.yaml` | Layered on production; increases API resources and Postgres buffers/connections, keeps one worker warm and disables its idle exit |
-| `charts/fantasy/values-images.yaml` | Application image digests. Only Image Updater writes it; each write re-encodes the whole file. |
+| `charts/fantasy/values.yaml` | Self-host defaults. See the chart [README](https://github.com/cvillarr23/fantasy-infra/blob/main/charts/fantasy/README.md). |
+| `charts/fantasy/values-production.yaml` | A complete example with External Secrets, ingress and telemetry turned on |
+| `charts/fantasy/values-draft-day.yaml` | Draft-window overrides: more API resources, larger Postgres buffers and 50 connections, and one warm worker with no idle exit |
+| `charts/fantasy/values-images.yaml` | Image digest pins. Only Image Updater writes it, and each write re-encodes the whole file. |
+
+## How do I pin image versions?
+
+Set `images.<core|worker|webUi>.digest` in your values file, or set `tag` to `latest@sha256:<digest>`. The chart renders both as `repository@digest` in every `image:` field, including the job launcher and the worker ScaledJob.
+
+The launcher's `CORE_IMAGE` and `WORKER_IMAGE` come from the same values. It starts every pod it launches, including the draft listener and room connector, from those two images.
+
+With `imageUpdater.enabled: true`, the chart installs Argo CD Image Updater into the `argocd` namespace. It resolves the digest of each `latest` image and commits it to `values-images.yaml`. To run one update cycle now, run `scripts/sync-images-now.sh`. It reads `ARGOCD_NS` (default `argocd`), `APP` (default `fantasy-infra`) and `WAIT_SECS` (default `120`), then waits for Argo CD to reconcile.
+
+:::warning[Existing Jobs keep their image]
+A catalog, image or ScaledJob template change affects future Jobs only. Inspect active Jobs separately: a healthy deployment doesn't prove every workload uses the new digest.
+:::
 
 ## Supply private deployment values
 
-League/team IDs, the approved-email list and public OAuth domain live in OpenBao. The public values contain references only; DNS, tunnel routes and OAuth provider registration stay in your private deployment configuration.
+Your league and sign-in settings live in your secret store, not in values files. With `secrets.provider: externalSecrets`, External Secrets Operator reads two paths and writes them to Kubernetes Secrets.
 
 ```mermaid
 flowchart LR
-    Private[Private operator configuration] -->|KV fields| Bao[OpenBao]
-    Public[Public ExternalSecret definitions] -->|field mappings| ESO[External Secrets Operator]
-    Bao -->|private values| ESO
-    ESO -->|IDs and session cookies| ESPN[ESPN Secret]
-    ESO -->|allow-list and domain| OAuth[OAuth deployment Secret]
-    ESPN -->|env references| Jobs[API and scheduled or runtime Jobs]
-    OAuth -->|env and mounted file| Proxy[OAuth proxy]
+    Store[(<secret-store>)] -->|fantasy/deployment| ESO[External Secrets Operator]
+    Store -->|fantasy/oauth2-proxy-deployment| ESO
+    ESO -->|league and team IDs| ESPN[espn-session-secrets]
+    ESO -->|allow-list, redirect URL, cookie domain| OAuth[oauth2-proxy-deployment-config]
+    ESPN -->|env| Jobs[API and launched Jobs]
+    OAuth -->|env and mounted file| Proxy[oauth2-proxy]
 ```
 
-| OpenBao KV v2 path | Required properties | Kubernetes target |
+| Store path | Properties | Kubernetes target |
 |---|---|---|
-| `secret/fantasy/deployment` | `ESPN_LEAGUE_ID`, `ESPN_TEAM_ID` (strings) | `espn-session-secrets`, alongside existing session keys |
-| `secret/fantasy/oauth2-proxy-deployment` | `authenticated-emails-list` (one email per line), `redirect-url`, `cookie-domain` | `oauth2-proxy-deployment-config` |
+| `<secret-store>/fantasy/deployment` | `ESPN_LEAGUE_ID`, `ESPN_TEAM_ID` (strings) | `espn-session-secrets`, beside the cookie keys |
+| `<secret-store>/fantasy/oauth2-proxy-deployment` | `authenticated-emails-list` (one email per line), `redirect-url`, `cookie-domain` | `oauth2-proxy-deployment-config` |
 
-Keep `CURRENT_YEAR`, `SPORT_TYPE`, `AUTO_PUBLISH_IR_MOVES`, `ESPN_MARKET_WEIGHT` and `NEWS_BLUESKY_HANDLES` in the public `fantasy-league-config` ConfigMap. `NEWS_BLUESKY_HANDLES` (`league.newsBlueskyHandles` in the chart) lists the Bluesky accounts core's `sync_rumors` stores as display-only player news. The launcher reads it, with `ESPN_LEAGUE_ID` and `ESPN_TEAM_ID`, because `rumor-syncer` runs inline in the launcher's own container. Every workload consuming that ConfigMap reads the IDs through required Secret references; runtime draft Jobs inherit the same IDs through `DRAFT_SYNC_ENV_SECRET`.
+The paths are the `secrets.externalSecrets.remoteKeys.deployment` and `.oauth2ProxyDeployment` values. Your ESPN cookies stay in the `espn` path, which holds `espn_s2` and `swid`.
 
-For a new installation, provision both private paths through your authenticated operator workflow before the first sync. Use `https://draft.example.com/oauth2/callback` and `draft.example.com` as domain examples, and `operator@example.com` as a synthetic email; supply your actual league/team IDs privately. Register the exact callback with Google and align the cookie domain, TLS proxy route and DNS.
+Use `https://fantasy.<your-domain>/oauth2/callback` as the redirect URL and `fantasy.<your-domain>` as the cookie domain. Register the exact callback with Google, and keep the cookie domain, TLS route and DNS aligned. oauth2-proxy admits only the emails in the allow-list file. It has no `--email-domain` flag, so a whole domain is never admitted.
 
-:::warning[Provision before merging the migration]
-Missing private fields make ExternalSecrets fail reconciliation and new pods fail startup. The existing ESPN cookie fields must remain in `secret/fantasy/espn`; do not replace that record with deployment IDs. Ensure the shared store's policy permits reading both new paths.
+The `fantasy-league-config` ConfigMap holds `CURRENT_YEAR`, `SPORT_TYPE`, `AUTO_PUBLISH_IR_MOVES`, `ESPN_MARKET_WEIGHT`, `NEWS_BLUESKY_HANDLES` and, unless `league.dryRun` is `null`, `DRY_RUN`. `NEWS_BLUESKY_HANDLES` (`league.newsBlueskyHandles`) lists the Bluesky accounts whose posts core stores as display-only player news.
+
+:::warning[Create both paths before the first sync]
+Missing properties make the ExternalSecrets fail to reconcile, and new pods fail to start. Make sure your store's policy lets External Secrets Operator read both paths.
 :::
 
-For an existing deployment, run the migration while the old ConfigMap and OAuth arguments still exist:
+After you change an ID or OAuth setting, wait for the Secret to reconcile, then restart the API and oauth2-proxy Deployments. Environment variables refresh only in new pods. Jobs that are already running keep their original environment, so let them finish before you change the league identity.
+
+## How do I add the draft-day window?
+
+Add `values-draft-day.yaml` after your own values file and before `values-images.yaml`:
 
 ```bash
-# Read and validate live configuration and destinations; performs no writes.
-python3 scripts/migrate-deployment-values.py
-# Create missing paths with CAS=0, then verify without printing values.
-python3 scripts/migrate-deployment-values.py --apply
+helm upgrade fantasy oci://ghcr.io/cvillarr23/charts/fantasy -n <namespace> \
+  -f my-values.yaml -f charts/fantasy/values-draft-day.yaml
 ```
 
-The helper requires authenticated `kubectl` and `bao` access. It sends values through stdin, refuses to overwrite different destination data, and leaves the cluster untouched. Keep any manual inspection private; the helper suppresses raw CLI errors and values.
+With a GitOps tool, add the file to the Application's `helm.valueFiles` in the same position. Remove it after the window. Merging a change to the file alone applies nothing.
 
-After provisioning, merge the manifests and let Argo CD reconcile. Verify both ExternalSecrets report Ready, the API and OAuth Deployment rollouts complete, and `fantasy-infra` is Synced and Healthy. Confirm an approved account can log in and an unlisted account cannot; the proxy uses only the file allow-list, with no domain-wide admission flag.
+## How do I check a change before applying it?
 
-When IDs or OAuth settings change later, wait for Secret reconciliation and restart the API/OAuth deployments through your normal operator workflow. Environment variables refresh in new pods, and future scheduled/runtime Jobs read the new Secret values. Existing Jobs keep their initial environment; account for them before changing identity.
-
-:::note[Draft-day is an explicit switch]
-The registered Application selects production. Merging a change to `values-draft-day.yaml` does not apply it. In the cluster repository, add `values-draft-day.yaml` to the Application's `helm.valueFiles` between `values-production.yaml` and `values-images.yaml`, then remove it after the window.
-:::
-
-## Find the Argo CD configuration
-
-| Resource | Owner and behavior |
-|---|---|
-| `fantasy-infra` Application | Cluster repository's `argo-controllers/fantasy-infra.yaml`; destination namespace `default`, source revision `HEAD`, automated prune and self-heal |
-| Argo CD controller Application | Cluster repository's `argo-controllers/argocd.yaml`; installs the shared controller |
-| Image Updater | This repository's `charts/fantasy/files/argocd-image-updater/`; GHCR registry configuration, RBAC and deployment in `argocd` |
-| Update annotations | On `fantasy-infra`; `digest` strategy for API, UI and browser-worker `latest`, Git write-back to `main`, target `helmvalues:values-images.yaml`, with `helm.image-name`/`helm.image-tag` mapping each image to `images.<core\|worker\|webUi>` |
-
-Image Updater writes each digest as `tag: latest@sha256:...`, which the chart renders as `repository@sha256:...` in every `image:` field, the job launcher and the ScaledJob included. The launcher's `CORE_IMAGE` and `WORKER_IMAGE` come from the same values, and it uses them for every pod it launches, the draft listener and room connector included.
-
-:::warning[Existing Jobs keep their image]
-Changing the catalog, an image or a ScaledJob template affects future Jobs. Inspect active Jobs separately; deployment health alone does not prove every workload uses the new digest.
-:::
-
-## Validate before merging
-
-:::info[Prerequisites]
-Install Helm 3. The cluster needs Kubernetes 1.27+, Argo CD, KEDA, Tailscale ingress, a default StorageClass, and OpenBao with External Secrets Operator.
-:::
-
-1. Render production and draft day locally:
+1. Render the chart locally with your values:
 
    ```bash
-   cd charts/fantasy
-   helm lint . -f values-production.yaml -f values-images.yaml
-   helm template fantasy-infra . -n default -f values-production.yaml -f values-images.yaml > /tmp/fantasy-production.yaml
-   helm template fantasy-infra . -n default -f values-production.yaml -f values-draft-day.yaml \
-     -f values-images.yaml > /tmp/fantasy-draft-day.yaml
+   helm lint charts/fantasy -f my-values.yaml -f charts/fantasy/values-images.yaml
+   helm template fantasy charts/fantasy -n <namespace> \
+     -f my-values.yaml -f charts/fantasy/values-images.yaml > /tmp/fantasy.yaml
    ```
 
-2. Review the rendered images, the launcher's image variables and resource changes. The public values render Secret references; keep live Secret values and any private overrides out of review logs.
-3. Merge the reviewed infra change. Argo CD applies it automatically; Image Updater may subsequently commit newer application digests.
-4. Verify the Application revision, health and workload image evidence below.
+2. Review the rendered images, the launcher's `CORE_IMAGE` and `WORKER_IMAGE`, and any resource changes. Rendered output holds Secret references only. Keep live Secret values out of review logs.
+3. Apply the change with `helm upgrade`, or let your GitOps tool sync it.
 
-## Verify the running digest
+## How do I verify the running digest?
 
 ```bash
-kubectl get application fantasy-infra -n argocd \
-  -o jsonpath='{.status.sync.revision}{"\n"}{.status.sync.status}{"\n"}{.status.health.status}{"\n"}'
-kubectl rollout status deployment/fantasy-core-pipeline -n default
-kubectl rollout status deployment/fantasy-web-ui -n default
-kubectl get pods -n default \
+kubectl rollout status deployment/fantasy-core-pipeline -n <namespace>
+kubectl rollout status deployment/fantasy-web-ui -n <namespace>
+kubectl get pods -n <namespace> \
   -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{range .status.containerStatuses[*]}{.name}{"="}{.imageID}{" "}{end}{"\n"}{end}'
 ```
 
-Compare the reconciled revision's `charts/fantasy/values-images.yaml` with pod `imageID` values and the rendered templates. For multi-platform images, the runtime platform digest can differ from the pinned index digest; resolve its registry manifest before calling that a mismatch.
+With Argo CD, also read the Application's reconciled revision and health:
 
-Check the API Deployment's two runtime image variables and the actual draft Job pod when investigating stale draft code. Confirm desired replicas are updated and available; a successful sync can precede pod readiness.
+```bash
+kubectl get application <application> -n argocd \
+  -o jsonpath='{.status.sync.revision}{"\n"}{.status.sync.status}{"\n"}{.status.health.status}{"\n"}'
+```
+
+Compare the revision's `values-images.yaml` with each pod's `imageID`. For multi-platform images, the runtime platform digest can differ from the pinned index digest. Resolve its registry manifest before you call that a mismatch.
+
+To investigate stale draft code, check the launcher Deployment's `CORE_IMAGE` and `WORKER_IMAGE`, then the image of the actual draft Job pod.
 
 | Symptom | Check |
 |---|---|
-| Merge has no image update | Application CI publish, GHCR access, updater logs, annotations and Git write-back credentials |
-| Sync fails | Application conditions/events, render errors and missing CRDs or Secrets |
-| API updated but draft Job is old | The launcher's `CORE_IMAGE` and `WORKER_IMAGE`, active Job creation time and pod image ID |
+| No image update after a merge | The service repo's CI publish, registry access, Image Updater logs, and the Application's update annotations and git credentials |
+| Sync fails | Application conditions and events, render errors, and missing CRDs or Secrets |
+| The API updated but a draft Job runs old code | The launcher's `CORE_IMAGE` and `WORKER_IMAGE`, the active Job's creation time and its pod image ID |
 
-Related: [Rollback runbook](operations.md#roll-back-a-deploy), [Secrets](secrets.md).
+## Related
+
+- [Operations](operations.md#roll-back-a-deploy)
+- [Secrets](secrets.md)
+- [Self-host on Kubernetes](/installation/kubernetes)
