@@ -29,8 +29,8 @@ jobs:
         with:
           version: 'v3.19.0'
 
-      # The draft-sync env vars this used to check are gone: draft runs go through the job
-      # launcher (fantasy-core-pipeline#350). The workflow keeps its name for required checks.
+      # Draft runs go through the job launcher, so there are no draft-sync env vars to check.
+      # The workflow keeps its name for required checks.
       - name: Render production and draft day
         run: |
           cd charts/fantasy
