@@ -22,7 +22,7 @@ flowchart LR
 
 | You need to… | Read |
 |---|---|
-| Install, update and verify image digests | [Deployment](deployment.md) |
+| Install, configure your values and verify image digests | [Deployment](deployment.md) |
 | Find ports, authentication boundaries and queue scaling | [Networking](networking.md) |
 | Back up, restore or inspect database access | [Databases](databases.md) |
 | Look up every scheduled job | [Schedules](schedules.md) |
