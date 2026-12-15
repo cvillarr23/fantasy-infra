@@ -4,7 +4,7 @@
 images:
   core:
     repository: ghcr.io/cvillarr23/fantasy-core-pipeline
-    tag: latest@sha256:530e300237f6deb6f96d9101d60374f65c6e871d9b3b66165bd53a23dcd65b0e
+    tag: latest@sha256:c055a923ad6918bf0629d1630898c755f2c8897c4c6bafa4bf41a473bba85bee
   worker:
     repository: ghcr.io/cvillarr23/fantasy-browser-worker
     tag: latest@sha256:605f6f3bc5ea954e80bf80d20190ddbe1b32a2f70eaa6dea3caa854988da9691
