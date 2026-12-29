@@ -8,7 +8,7 @@ Use this page when the rumor-action or IR-occupant alert fires, or when you need
 
 ## Rumor-action application outcome
 
-**Rumor action incomplete or failed processing** (`rumor-action-trigger-failure`) complements the launcher's run-failed alert. The launcher runs `python -m src.services.rumor_action_service` daily at 21:45, as the last step of Tuesday's `tuesday-weekly` chain, and after each digest on `rumor.signal_created`. Each run records one `execution_log` row with transaction type `rumor_action_trigger` and bot `rumor_action_service`. The service's HTTP route records the same row.
+**Rumor action incomplete or failed processing** (`rumor-action-trigger-failure`) complements the launcher's run-failed alert. The launcher runs `python -m src.services.rumor_action_service` daily at 21:45, as the last step of Tuesday's `tuesday-weekly` chain, and after each digest on `rumor.signal_created`. Each run that evaluates signals records an `execution_log` row with transaction type `rumor_action_trigger` and bot `rumor_action_service`, which holds the outcome details. The service's HTTP route records the same row. Every launcher run also records a row with transaction type `cron_job` and bot `rumor-action-service`, which holds only the job's status, duration and trace ID.
 
 | Property | Value |
 |---|---|
